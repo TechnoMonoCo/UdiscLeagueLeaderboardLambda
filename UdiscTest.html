@@ -1,0 +1,469 @@
+<div>
+    <div>
+        <span class='fancy-badge position'>Position</span>
+        <span class='fancy-badge points'>Final Points</span>
+        <span class='fancy-badge bonus'>Bonus Points</span>
+    </div>
+    <hr />
+
+    <div id='loading' hidden>Loading...</div>
+    <div id='tables' hidden>
+        <div>
+            <h1>Player Rankings By Score</h1>
+            <div id='pdga' class='table-container'>
+                <table class='fancy-table'>
+                    <tr id='headers'>
+                        <th>Player</th>
+                        <th>Total Points</th>
+                    </tr>
+                    <tbody id='tbody'></tbody>
+                </table>
+            </div>
+        </div>
+        <hr />
+    </div>
+</div>
+
+<script src='https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js'></script>
+
+<script>
+function HasParam(key) {
+  const urlParams = new URLSearchParams(window.location.search);
+  return urlParams.has(key) && urlParams.get(key) != "";
+}
+
+function GetParam(key, fallback) {
+  if (!HasParam(key)) {
+    return fallback;
+  }
+
+  const urlParams = new URLSearchParams(window.location.search);
+  return urlParams.get(key);
+}
+
+function GetYear() {  
+  const rawYear = GetParam("yr", fallbackYear);
+  const year = Number(rawYear);
+
+  if (Number.isNaN(year)) {
+    return fallbackYear;
+  }
+
+  if (year < minYear || year >= fallbackYear) {
+    return fallbackYear;
+  }
+
+  if (GetLeague() != fallbackLeague) {
+    return year;
+  }
+
+  return year;
+}
+
+function GetLeague() {
+  return GetParam("league", fallbackLeague);
+}
+
+function IsHandicap() {
+  if (!HasParam("handicap")) {
+    return true;
+  }
+
+  return GetParam("handicap") != "0";
+}
+
+function IsBonusEnabled() {
+  if (!HasParam("bonusEnabled")) {
+    return true;
+  }
+
+  return GetParam("bonusEnabled") != "0";
+}
+
+function GetKeepStreak() {
+  var keepStreak = GetParam("keepstreak", "0");
+  var value = parseInt(keepStreak, 10);
+  if (Number.isNaN(value)) {
+    return 0;
+  }
+  return value;
+}
+
+const fibStreak = (streak) => {
+    if (!isBonusEnabled) {
+        return 0;
+    }
+
+    if (streak <= 1) {
+        return 0;
+    }
+
+    if (streak <= 2) {
+        return 1;
+    }
+
+    return fibStreak(streak - 1) + fibStreak(streak - 2);
+};
+
+var rawLeaderboard = {}; // Instantiate and set later
+
+async function Execute() {
+    var scoreKey = isHandicap ?
+        isBonusEnabled ? 'handicapFibScore' : 'handicapScore' :
+        isBonusEnabled ? 'pdgaFibScore' : 'pdgaScore';
+    SetDisplayForFetching();
+
+    var leaderboard = await FetchLeaderboard();
+    document.getElementById('tbody').replaceChildren();
+    SeedHeaders(leaderboard.EventNames);
+    CalculateBonusScores(leaderboard);
+
+    const playersByScore = GetPlayersByScore(leaderboard.Players, scoreKey);
+    GeneratePlayerRows(playersByScore, leaderboard.EventNames);
+
+    SetDisplayDoneFetching();
+}
+
+function SetDisplayForFetching() {
+    document.getElementById('tables').style.display = 'none';
+    document.getElementById('loading').style.display = 'block';
+}
+
+function SetDisplayDoneFetching() {
+    document.getElementById('tables').style.display = 'block';
+    document.getElementById('loading').style.display = 'none';
+}
+
+async function FetchLeaderboard() {
+    const url = new URL(baseEndpoint);
+    url.searchParams.set('League', league);
+    url.searchParams.set('Year', year);
+    url.searchParams.set('Endpoint', 'GetLeagueLeaderboard');
+
+    const response = await fetch(url.toString());
+    const uncleanedLeaderboard = await response.json();
+
+    rawLeaderboard = CleanLeaderboard(uncleanedLeaderboard);
+    return rawLeaderboard;
+}
+
+function CleanLeaderboard(leaderboard) {
+    // Remove doubles rounds
+    leaderboard.EventNames = leaderboard.EventNames.filter(x => !x.toLowerCase().includes("doubles"));
+
+    // Remove doubles players
+    const playerNames = Object.keys(leaderboard.Players);
+    const doublesPlayers = playerNames.filter(x => x.includes("&"))
+    doublesPlayers.forEach(player => delete leaderboard.Players[player]);
+
+    return leaderboard;
+}
+
+function SeedHeaders(eventNames) {
+    const elements = document.querySelectorAll('.slanted');
+    elements.forEach(element => element.remove());
+
+    const headers = [];
+    for (const eventName of eventNames) {
+        const th = document.createElement('th');
+        th.classList.add('slanted');
+        th.textContent = eventName;
+        headers.push(th);
+    }
+    const tableHeaders = document.getElementById('headers');
+    tableHeaders.append(...headers);
+}
+
+function CalculateBonusScores(leaderboard) {
+    // Reverse the event list so that it is in chronological order for streaks.
+    const eventNames = leaderboard.EventNames.toReversed();
+    const players = leaderboard.Players;
+    SetNormalizedStreakBonus(players, eventNames);
+    SetFinalScores(players, eventNames);
+}
+
+function SetFinalScores(players, eventNames) {
+    for (const player of Object.values(players)) {
+        var fibSum = 0;
+        var pdgaSum = 0;
+        var handicapSum = 0;
+
+        for (const eventName of eventNames) {
+            pdgaSum += player.EventScores[eventName].Points;
+            fibSum += player.EventScores[eventName].fibScore || 0;
+            handicapSum += player.EventScores[eventName].HandicapPoints;
+        }
+
+        player.pdgaScore = pdgaSum;
+        player.handicapScore  = handicapSum;
+        player.pdgaFibScore = pdgaSum + fibSum;
+        player.handicapFibScore = handicapSum + fibSum;
+        player.fibBonus = fibSum;
+    }
+}
+
+function SetNormalizedStreakBonus(players, eventNames) {
+    const playersPerEvent = GetPlayersPerEvent(players, eventNames);
+    for (const player of Object.values(players)) {
+        var streak = 0;
+        var misses = 0;
+        for (const eventName of eventNames) {
+            if (player.EventScores[eventName].Participated) {
+                streak++;
+                misses = 0;
+                player.EventScores[eventName].streak = streak;
+                player.EventScores[eventName].fibScore = BoundPoints(fibStreak(streak));
+            }
+            else {
+                misses++;
+                if (misses > keepStreak) {
+                    streak = 0;
+                }
+
+                player.EventScores[eventName].streak = streak;
+                player.EventScores[eventName].fibScore = 0;
+                player.EventScores[eventName].linScore = 0;
+            }
+        }
+    }
+}
+
+function BoundPoints(points) {
+    return Math.max(Math.min(5, points), 0);
+}
+
+function GetPlayersPerEvent(players, eventNames) {
+    const playersPerEvent = {};
+    for (const eventName of eventNames) {
+        var count = 0;
+        for (const player of Object.values(players)) {
+            if (player.EventScores[eventName].Participated) {
+                count++;
+            }
+        }
+        playersPerEvent[eventName] = count;
+    }
+    return playersPerEvent;
+}
+
+function GetPlayersByScore(players, scoreKey) {
+    return [...Object.values(players)].sort((a, b) => b[scoreKey] - a[scoreKey]);
+}
+
+function GeneratePlayerRows(players, eventNames) {
+    const tbody = document.getElementById('tbody');
+    const trs = [];
+
+    var position = 1;
+    for (const player of players) {
+        trs.push(GeneratePlayerRow(player, position, eventNames));
+        position++;
+    }
+    tbody.append(...trs);
+}
+
+function GeneratePlayerRow(player, position, eventNames) {
+    const tr = document.createElement('tr');
+
+    const nameTh = document.createElement('th');
+    nameTh.innerText = player.Name;
+    tr.appendChild(nameTh);
+
+    const finalScoreTd = GenerateFinalScoreTd(player, position);
+    tr.appendChild(finalScoreTd);
+
+    tr.append(...GeneratePlayerEventTds(player, eventNames));
+    return tr;
+}
+
+function GenerateFinalScoreTd(player, position) {
+    const scoreKey = isHandicap ?
+        isBonusEnabled ? 'handicapFibScore' : 'handicapScore' :
+        isBonusEnabled ? 'pdgaFibScore' : 'pdgaScore';
+
+    const finalScoreTd = document.createElement('td');
+
+    const positionDiv = document.createElement('div');
+    positionDiv.classList.add('fancy-badge', 'position');
+    positionDiv.innerText = position;
+
+    const finalScoreDiv = document.createElement('div');
+    finalScoreDiv.classList.add('fancy-badge', 'points');
+    finalScoreDiv.innerText = player[scoreKey] ?? 0;
+
+    const bonusDiv = document.createElement('div');
+    if (isBonusEnabled) {
+        bonusDiv.classList.add('fancy-badge', 'bonus');
+        bonusDiv.innerText = (player.fibBonus ?? 0);
+    }
+
+    const emptyDiv = document.createElement('div');
+    emptyDiv.innerHTML = '&nbsp;';
+
+    finalScoreTd.append(positionDiv, finalScoreDiv, bonusDiv, emptyDiv);
+    return finalScoreTd;
+}
+
+function GeneratePlayerEventTds(player, eventNames) {
+    const tds = [];
+    for (const eventName of eventNames) {
+        tds.push(GeneratePlayerEventTd(player, eventName));
+    }
+    return tds;
+}
+
+function GeneratePlayerEventTd(player, eventName) {
+    const placeKey = isHandicap ? 'HandicapPosition' : 'Position';
+    const scoreKey = isHandicap ? 'HandicapPoints' : 'Points'; 
+
+    const td = document.createElement('td');
+    if (!player.EventScores[eventName].Participated) {
+        td.innerText = 'X';
+        return td;
+    }
+
+    const score = player.EventScores[eventName][scoreKey] || 0;
+    const bonus = isBonusEnabled ? player.EventScores[eventName].fibScore : 0;
+    const place = player.EventScores[eventName][placeKey] || 'DNF/NHC';
+
+    const placeDiv = document.createElement('div');
+    placeDiv.classList.add('fancy-badge', 'position');
+    placeDiv.innerText = place
+
+    const scoreDiv = document.createElement('div');
+    scoreDiv.classList.add('fancy-badge', 'points');
+    scoreDiv.innerText = score + bonus;
+
+    const bonusDiv = document.createElement('div');
+    bonusDiv.classList.add('fancy-badge', 'bonus');
+    bonusDiv.innerText = bonus;
+
+    const streakDiv = document.createElement('div');
+    streakDiv.innerText = `Streak: ${player.EventScores[eventName].streak || 0}`;
+
+    if (isBonusEnabled) {
+        td.append(placeDiv, scoreDiv, bonusDiv, streakDiv);
+    }
+    else {
+        td.append(placeDiv, scoreDiv, streakDiv);
+    }
+
+    return td;
+}
+
+// Format page area to better fit the table
+document.querySelectorAll('.content-area').forEach(el => {
+    el.style.removeProperty('float');
+    el.style.width = '100%';
+});
+
+var fallbackLeague = "my-awesome-league";
+var fallbackYear = new Date().getFullYear();
+var fallbackHandicap = "true";
+var minYear = 2020; // UDisc released leagues in 2020
+
+// Change this URL to your hosted API url if using this as an MVP.
+var baseEndpoint = 'https://my-aws-api-gateay-endpoint';
+var keepStreak = GetKeepStreak();
+var year = GetYear();
+var league = GetLeague();
+var isHandicap = IsHandicap();
+var isBonusEnabled = IsBonusEnabled();
+
+Execute();
+</script>
+
+<style>
+    body {
+        background: #ccc;
+    }
+
+    .table-container {
+        overflow-x: auto;
+        margin: 25px 0;
+        border-radius: 12px;
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+    }
+
+    .fancy-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        font-size: 0.95rem;
+        background-color: #ddd;
+        text-align: left;
+    }
+
+    .fancy-table thead tr {
+        background-color: #6366f1; /* Modern Indigo */
+        color: #ddd;
+        font-weight: 600;
+    }
+
+    .fancy-table th,
+    .fancy-table td {
+        padding: 15px 20px;
+        border: 1px solid black;
+    }
+
+    .fancy-table tbody tr {
+        border-bottom: 1px solid #ccc;
+        transition: background-color 0.2s ease;
+    }
+
+    .fancy-table tbody tr:nth-of-type(even) {
+        background-color: #bbb;
+    }
+
+    .fancy-table tbody tr:hover {
+        background-color: #f1f5f9;
+    }
+
+    .position {
+        color: #eee;
+        background: linear-gradient(135deg, #3B82F6, #3B82C6, #3B8296);
+    }
+
+    .points {
+        color: #eee;
+        background: linear-gradient(135deg, #8B9CF6, #8B7CC6, #8B5C96);
+    }
+
+    .bonus {
+        color: #eee;
+        background: linear-gradient(135deg, #109981, #107981, #105981);
+    }
+
+    .penalty {
+        color: #eee;
+        background: linear-gradient(135deg, #EF4444, #CF4444, #AF4444);
+    }
+
+    .fancy-badge {
+        font-size: 0.75rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        padding: 6px 12px;
+        border-radius: 50px;
+        width: fit-content;
+    }
+
+    .slanted {
+        transform: rotate(-80deg);
+        min-width: 75px;
+        vertical-align: top;
+    }
+
+    .fancy-table td, .fancy-table th {
+        min-width: 80px;
+    }
+
+    .fancy-table th {
+        height: 115px;
+    }
+
+    .fancy-table td {
+        vertical-align: top;
+    }
+</style>

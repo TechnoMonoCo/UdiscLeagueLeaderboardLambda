@@ -1,0 +1,113 @@
+<form id="urlForm">
+    <div>
+        Hover the input labels below to learn more about each input. League and year are the only required fields.
+    </div>
+    <table>
+        <tbody>
+            <tr>
+                <td>
+                    <label for="league" title="The name of the league from the league page URL. For example - `https://udisc.com/leagues/crmdgc-bag-tag-league-JtMVXH` would become `crmdgc-bag-tag-league`">League Name</label>
+                </td>
+                <td>
+                    <input type="text" id="league" name="league" pattern="[a-zA-Z0-9_-]+" required="" value="crmdgc-bag-tag-league">
+                </td>
+            </tr>
+            <tr>
+                <td>
+                    <label for="year" title="The year you want to look at. Minimum 2020, maximum of the current year.">Year</label>
+                </td>
+                <td>
+                    <input type="number" id="year" name="year" min="2020" max="2026" value="2020" required="">
+                </td>
+            </tr>
+            <tr>
+                <td>
+                    <label for="isHandicap" title="Will use handicap scores if checked. CAUTION: If handicap is not enabled on the event(s), the table will not work properly.">Is Handicap</label>
+                </td>
+                <td>
+                    <input type="checkbox" id="isHandicap" checked="">
+                </td>
+            </tr>
+            <tr>
+                <td>
+                    <label for="isBonusEnabled" title="Will apply a linear 'streak bonus' if checked. Caps out at 5 point bonus.">Is Bonus Enabled</label>
+                </td>
+                <td>
+                    <input type="checkbox" id="isBonusEnabled" checked="">
+                </td>
+            </tr>
+            <tr>
+                <td>
+                    <label for="keepStreak" title="Used to configure the streak bonus; a player must miss this many events in a row to lose their streak. Recommneded to use at least one so that players aren't faulted for things outside their control.">Keep Streak</label>
+                </td>
+                <td>
+                    <input type="number" id="keepStreak" min="0" step="1" value="1" required="">
+                </td>
+            </tr>
+        </tbody>
+    </table>
+
+    <hr>
+
+    <div>
+        <div>
+            <label for="generatedUrl">Generated URL</label>
+        </div>
+        <div>
+            <input type="text" id="generatedUrl" readonly="" style="width: 400px">
+        </div>
+        <div>
+            <button type="button" id="openUrl">Open</button>
+            <button type="button" id="copyUrl">Copy</button>
+        </div>
+    </div>
+</form>
+
+<script>
+    const BASE_URL = "https://my-awesome-league-leaderboard-webpage";
+
+    const league = document.getElementById("league");
+    const year = document.getElementById("year");
+    const isHandicap = document.getElementById("isHandicap");
+    const isBonusEnabled = document.getElementById("isBonusEnabled");
+    const keepStreak = document.getElementById("keepStreak");
+    const generatedUrl = document.getElementById("generatedUrl");
+
+    year.max = new Date().getFullYear();
+
+    function generateUrl() {
+        const url = new URL(BASE_URL);
+
+        url.searchParams.set("league", league.value);
+        url.searchParams.set("yr", year.value);
+        url.searchParams.set("handicap", isHandicap.checked ? 1 : 0);
+        url.searchParams.set("bonusEnabled", isBonusEnabled.checked ? 1 : 0);
+        url.searchParams.set("keepStreak", keepStreak.value);
+
+        generatedUrl.value = url.toString();
+    }
+
+    // Update the URL whenever an input changes.
+    document.querySelectorAll("#urlForm input").forEach(input => {
+        input.addEventListener("input", generateUrl);
+        input.addEventListener("change", generateUrl);
+    });
+
+    // Open the generated URL in a new tab.
+    document.getElementById("openUrl").addEventListener("click", () => {
+        if (generatedUrl.value) {
+            window.open(generatedUrl.value, "_blank", "noopener,noreferrer");
+        }
+    });
+
+    // Copy the generated URL to the clipboard.
+    document.getElementById("copyUrl").addEventListener("click", async () => {
+        if (generatedUrl.value) {
+            await navigator.clipboard.writeText(generatedUrl.value);
+            alert("URL copied to clipboard!");
+        }
+    });
+
+    // Generate the initial URL.
+    generateUrl();
+</script>
